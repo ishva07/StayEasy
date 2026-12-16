@@ -6,7 +6,10 @@
   "scripts": {
     "dev": "tsx watch src/server.ts",
     "build": "tsc",
-    "start": "node dist/server.js"
+    "start": "node dist/server.js",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "db:test:migrate": "dotenv -e .env.test -- prisma migrate deploy"
   },
   "prisma": {
     "seed": "ts-node prisma/seed.ts"
@@ -45,10 +48,14 @@
     "@types/multer": "^2.1.0",
     "@types/node": "^22.10.0",
     "@types/nodemailer": "^8.0.1",
+    "@types/supertest": "^7.2.1",
+    "dotenv-cli": "^11.1.0",
     "nodemon": "^3.1.14",
     "prisma": "^6.19.3",
+    "supertest": "^7.3.2",
     "ts-node": "^10.9.2",
     "tsx": "^4.23.0",
-    "typescript": "^5.9.3"
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
   }
 }

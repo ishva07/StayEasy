@@ -1,0 +1,20 @@
+name: stayeasy-test
+
+services:
+  postgres-test:
+    image: postgres:16
+    container_name: stayeasy-postgres-test
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: testpass
+      POSTGRES_DB: stayeasy_test
+    ports:
+      - "5435:5432"
+    tmpfs:
+      - /var/lib/postgresql/data
+
+  redis-test:
+    image: redis:alpine
+    container_name: stayeasy-redis-test
+    ports:
+      - "6380:6379"
