@@ -15,6 +15,15 @@ interface RefundFailedEmailData {
   totalPrice: number | string;
 }
 
+interface PasswordResetEmailData {
+  firstName: string;
+  resetUrl: string;
+}
+
+interface PasswordChangedEmailData {
+  firstName: string;
+}
+
 const formatDate = (date: Date | string) => {
   const d = typeof date === "string" ? new Date(date) : date;
   return d.toLocaleDateString("en-IN", {
@@ -33,6 +42,20 @@ const wrapper = (title: string, bodyHtml: string) => `
     </p>
   </div>
 `;
+
+export const passwordResetTemplate = (data: PasswordResetEmailData): string =>
+  wrapper("Reset Your Password", `
+    <p>Hi ${data.firstName},</p>
+    <p>We received a request to reset your StayEasy password. Use the link below within 15 minutes:</p>
+    <p><a href="${data.resetUrl}">Reset your password</a></p>
+    <p>If you didn't request this, you can ignore this email.</p>
+  `);
+
+export const passwordChangedTemplate = (data: PasswordChangedEmailData): string =>
+  wrapper("Your Password Was Changed", `
+    <p>Hi ${data.firstName},</p>
+    <p>Your StayEasy password was changed successfully.</p>
+  `);
 
 export const bookingConfirmedTemplate = (data: BookingEmailData): string => {
   const body = `

@@ -2,10 +2,12 @@ import { Request, Response } from "express";
 import asyncHandler from "../../utils/asyncHandler";
 import {
   loginAuthService,
+  forgotPasswordAuthService,
   logoutService,
   meService,
   refreshAuthService,
   registerAuthService,
+  resetPasswordAuthService,
 } from "./auth.service";
 import ApiResponse from "../../utils/ApiResponse";
 import ApiError from "../../utils/ApiError";
@@ -35,6 +37,29 @@ export const registerAuthController = asyncHandler(
     res
       .status(201)
       .json(new ApiResponse(true, "User created successfully.", newUser));
+  },
+);
+
+export const forgotPasswordController = asyncHandler(
+  async (req: Request, res: Response) => {
+    await forgotPasswordAuthService(req.body);
+    res
+      .status(200)
+      .json(
+        new ApiResponse(
+          true,
+          "If an account exists for that email, a password reset link has been sent.",
+        ),
+      );
+  },
+);
+
+export const resetPasswordController = asyncHandler(
+  async (req: Request, res: Response) => {
+    await resetPasswordAuthService(req.body);
+    res
+      .status(200)
+      .json(new ApiResponse(true, "Password has been reset successfully."));
   },
 );
 
