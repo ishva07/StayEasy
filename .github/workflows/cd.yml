@@ -23,14 +23,18 @@ jobs:
         with:
           context: ./backend
           push: true
-          tags: ishva2003/stayeasy-backend:latest
+          tags: |
+            ishva2003/stayeasy-backend:latest
+            ishva2003/stayeasy-backend:${{ github.event.workflow_run.head_sha }}
       - uses: docker/build-push-action@v6
         with:
           context: ./frontend
           push: true
           build-args: |
             NEXT_PUBLIC_API_URL=https://stayeasy.duckdns.org/api/v1
-          tags: ishva2003/stayeasy-frontend:latest
+          tags: |
+            ishva2003/stayeasy-frontend:latest
+            ishva2003/stayeasy-frontend:${{ github.event.workflow_run.head_sha }}
 
   deploy:
     needs: build-and-push
