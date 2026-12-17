@@ -1,127 +1,164 @@
+![CI](https://github.com/ishva07/StayEasy/actions/workflows/ci.yml/badge.svg)
+
 # StayEasy
 
-**Live site:** [stayeasy.duckdns.org](https://stayeasy.duckdns.org)
+**A production-style hotel booking platform that never double-books a room, even when many guests pay at the same moment.**
 
-**Product demo:** [Watch the demo video](https://youtu.be/ZCuwEBqWLbQ)
+[**Live site**](https://stayeasy.duckdns.org) · [**Demo video**](https://youtu.be/ZCuwEBqWLbQ) · [**Source**](https://github.com/ishva07/StayEasy)
 
-A full-stack hotel discovery and booking platform with natural-language search, online payments, and role-based administration.
+`Node.js` `TypeScript` `Next.js` `Express` `PostgreSQL` `Prisma` `Redis` `Docker` `GitHub Actions` `Azure`
 
-`Node.js` `TypeScript` `Next.js` `Express` `PostgreSQL` `Prisma` `Redis` `Docker`
+<!-- Add 2-3 screenshots here, for example:
+![Home page](docs/screenshots/home.png)
+![Admin dashboard](docs/screenshots/admin.png)
+-->
 
-## Table of Contents
+## Why this project is interesting
 
-- [Overview](#overview)
-- [Key Features](#key-features)
-- [Tech Stack](#tech-stack)
-- [Architecture](#architecture)
-- [Getting Started](#getting-started)
-- [Environment Variables](#environment-variables)
-- [Key API Endpoints](#key-api-endpoints)
-- [Technical Deep Dives](#technical-deep-dives)
-- [Deployment](#deployment)
-- [Testing](#testing)
-- [Roadmap](#roadmap)
+Most booking demos stop at CRUD. StayEasy focuses on the parts that break in real systems:
 
-## Overview
+| Problem | How StayEasy handles it |
+|---|---|
+| Two guests pay for the same room at the same time | Redis room-hold lock (per room, per night) plus a PostgreSQL row lock (`SELECT ... FOR UPDATE`) at confirmation |
+| Razorpay sends the same webhook twice | Signature check on the raw body plus a unique event-ID constraint, so each event is processed once |
+| A payment arrives for a room that is no longer free, or with the wrong amount | The payment is recorded and refunded automatically |
+| The AI search service fails | A rule-based parser takes over, so search keeps working |
+| A bad deploy | Tests gate every deploy, and every image is tagged by commit for rollback |
 
-StayEasy lets travelers discover and book hotel rooms, including through natural-language search. Hotel administrators can manage listings, bookings, reviews, users, and role permissions from an admin dashboard.
+## Features
 
-## Key Features
+**Guests**
+- Register, log in, refresh-token rotation
+- Search and filter hotels by city, type, amenities, capacity, price, rating and availability
+- Natural-language search ("hotel under 3000 in Goa")
+- 10-minute room hold during checkout, online payment, booking history, cancellation with refund tracking
+- Reviews and ratings
 
-**Customer**
-- Account registration, login, and refresh-token rotation
-- Hotel search and filtering by city, property type, amenities, guest capacity, price, rating, and availability
-- Natural-language hotel search
-- Room holds, online payments, booking confirmation, booking history, and cancellation/refund tracking
-- Hotel reviews and ratings
-
-**Admin**
-- Manage hotels, rooms, cities, property types, amenities, and image galleries
-- Manage bookings and review moderation
-- Manage user roles and role permissions
-- Dashboard analytics and AI search logs
-
-## Tech Stack
-
-**Backend:** Node.js 22 · Express 5 · TypeScript · Prisma 6 · PostgreSQL 16 · Redis · Zod
-
-**Frontend:** Next.js 16 · React 19 · Tailwind CSS 4 · TanStack Query and Table · Zustand
-
-**Integrations and infrastructure:** Razorpay · Cloudinary · Google Gemini · Nodemailer/SMTP · Docker Compose · Nginx · Azure VM
+**Admins**
+- Manage hotels, rooms, cities, property types, amenities and image galleries
+- Manage bookings, review moderation, users, roles and permissions (RBAC)
+- Analytics dashboard for revenue and booking trends, plus AI search logs
 
 ## Architecture
 
-StayEasy is a client-server monolith: one Express API serves a Next.js frontend.
-
-```text
-Next.js frontend
-      │ Axios and credentialed cookies
-      ▼
-Express REST API (/api/v1)
-  Rate limiting → CORS → Authentication → Permissions → Validation
-      │
-      ├── Prisma ── PostgreSQL
-      ├── Redis (booking holds, quotas, rate limits)
-      ├── Cloudinary (images)
-      ├── Gemini (search query parsing)
-      ├── Razorpay (payments and webhooks)
-      └── SMTP (transactional email)
+```mermaid
+flowchart LR
+  U[Browser] --> N[Nginx - HTTPS]
+  N --> F[Next.js frontend]
+  N --> A[Express API /api/v1]
+  F --> A
+  A --> P[(PostgreSQL)]
+  A --> R[(Redis: room holds, rate limits)]
+  A --> G[Gemini: search parsing]
+  A --> Z[Razorpay: payments]
+  Z -- signed webhooks --> A
+  A --> C[Cloudinary: images]
+  A --> M[SMTP: email]
 ```
 
-The backend follows a route/controller/service structure organized by feature. The frontend separates customer and admin experiences using Next.js route groups and feature-based modules.
+The API follows a route, controller, service structure organised by feature. Middleware order: rate limit, CORS, authentication, permissions, validation.
 
-## Getting Started
+## Tech stack
 
-**Prerequisites:** Node.js 22, npm, Docker and Docker Compose (or local PostgreSQL and Redis). Cloudinary, Gemini, Razorpay, and SMTP credentials are needed for the corresponding integrations.
+- **Backend:** Node.js 22, Express 5, TypeScript, Prisma 6, PostgreSQL 16, Redis, Zod
+- **Frontend:** Next.js 16, React 19, Tailwind CSS 4, TanStack Query and Table, Zustand
+- **Integrations:** Razorpay, Cloudinary, Google Gemini, Nodemailer
+- **Infrastructure:** Docker Compose, Nginx, Azure VM, GitHub Actions, Docker Hub
+- **Testing:** Vitest, Supertest
 
-### Start local dependencies
+## Engineering deep dives
 
-From the repository root, start PostgreSQL and Redis with Docker Compose:
+**1. Double-booking prevention.** When checkout starts, the API sets one Redis key per night with `SET key value EX 600 NX`. `NX` makes the check-and-set atomic, so only one guest wins. If any night is taken, keys already acquired are rolled back. The check-out day is not held, so back-to-back stays work. At payment time, the webhook locks the room row in PostgreSQL and checks for overlapping bookings again.
+
+**2. Payment reliability.** Webhooks are verified with HMAC-SHA256 over the raw request body. Event IDs are stored under a unique constraint, with a quick pre-check and a database-level backup. The capture handler compares the captured amount, the user and the hold ID against the saved checkout. Any mismatch, missing record or room conflict marks the payment as an orphan and issues a refund. If the refund call itself fails, the payment is flagged `FAILED` and the customer is told.
+
+**3. AI search with a safety net.** Gemini only turns text into structured filters. It never touches the database. If it fails, a deterministic parser produces the filters, and the query runs against PostgreSQL full-text search.
+
+**4. Auth and access control.** Short-lived access tokens, single-use refresh tokens stored in the database, permission-based RBAC enforced by shared middleware, and Redis-backed rate limits per route.
+
+## Automated testing
+
+**31 tests** run against **real PostgreSQL and Redis** (throwaway Docker containers), not mocks. External services (Razorpay refunds, email) are mocked, so tests are fast, free and deterministic.
+
+| Area | What is tested |
+|---|---|
+| Room-hold lock | Hold and expiry, second guest rejected, partial-overlap rollback, back-to-back stays, **10 parallel requests produce exactly 1 winner** |
+| Webhook security | Missing or tampered signature rejected, missing event ID, same event delivered twice processed once |
+| `payment.captured` | Happy path creates a confirmed booking and releases the hold; refunds for amount, user, hold ID mismatch, unknown payment and booking conflict; repeat payment under a new event ID changes nothing; missing notes returns 422; refund API failure; **two simultaneous payments for one room give one booking and one refund** |
+| Other events | `payment.failed` releases the hold; `refund.processed` and `refund.failed` update the payment (including ignoring a late failure after completion) |
+
+Safety guards: the test setup refuses to run unless `DATABASE_URL` and `REDIS_PORT` point at the test containers, so real data can never be wiped.
+
+### Run the tests
 
 ```bash
-docker compose up -d postgres redis
-```
+# from the repository root: start the test Postgres (5435) and Redis (6380)
+docker compose -f docker-compose.test.yml up -d
 
-The database is available at `localhost:5434`; Redis is available at `localhost:6379`.
-
-### Run the application
-
-```bash
-# Backend
 cd backend
 npm install
-copy .env.example .env
-# Set DATABASE_URL to connect to the Compose PostgreSQL service at localhost:5434.
-# Add the required integration credentials for the features you want to use.
+npm run db:test:migrate
+npm test
+```
+
+## CI/CD pipeline
+
+```mermaid
+flowchart LR
+  PR[Pull request] --> T[CI: tests + build]
+  T -->|green| M[Merge to main]
+  M --> CI2[CI on main]
+  CI2 -->|green| B[Build backend + frontend images]
+  B --> H[Push to Docker Hub]
+  H --> D[SSH deploy to Azure VM]
+  D --> MG[prisma migrate deploy]
+  MG --> HC[Health check]
+```
+
+- **CI** (GitHub Actions): starts PostgreSQL and Redis, runs migrations, runs all tests, builds the backend.
+- **Branch protection:** `main` only accepts pull requests whose tests pass.
+- **CD:** runs only after CI succeeds on `main`. It builds both images, pushes them to Docker Hub as `latest` and as the commit SHA, deploys to the Azure VM over SSH, applies Prisma migrations and checks that the API answers.
+- **Rollback:** every deploy keeps an immutable image tagged with its commit SHA. To roll back, pull an earlier SHA on the VM and recreate the containers, or revert the commit and let the pipeline redeploy.
+
+## Getting started (local)
+
+**Prerequisites:** Node.js 22, npm, Docker with Docker Compose. Cloudinary, Gemini, Razorpay and SMTP credentials are needed for those features.
+
+```bash
+# 1. Start PostgreSQL (5434) and Redis (6379)
+docker compose up -d postgres redis
+
+# 2. Backend
+cd backend
+npm install
+copy .env.example .env      # use cp on macOS/Linux; set DATABASE_URL to localhost:5434
 npx prisma migrate dev
 npx prisma db seed
 npm run dev
 
-# Frontend (in a second terminal)
+# 3. Frontend (second terminal)
 cd frontend
 npm install
 copy .env.example .env.local
 npm run dev
 ```
 
-The API runs at `http://localhost:5000`; the frontend runs at `http://localhost:3000`.
+API: `http://localhost:5000` · Frontend: `http://localhost:3000`
 
-On macOS/Linux, use `cp` instead of the Windows `copy` command.
+## Environment variables
 
-## Environment Variables
-
-Copy the example files and provide values in your local environment. Do not commit secrets.
+Copy the example files and never commit real secrets.
 
 **Backend (`backend/.env`)**
 
 | Variable | Purpose |
 |---|---|
 | `DATABASE_URL` | PostgreSQL connection string |
-| `PORT` | API port (defaults to `5000`) |
-| `JWT_SECRET`, `COOKIE_PARSER` | Authentication and cookie signing |
+| `PORT` | API port (default `5000`) |
+| `JWT_SECRET`, `COOKIE_PARSER` | Token and cookie signing |
 | `FRONTEND_URL` | Allowed frontend origin |
-| `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` | Image uploads |
 | `REDIS_HOST`, `REDIS_PORT` | Redis connection |
+| `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` | Image uploads |
 | `GEMINI_API_KEY` | Natural-language search |
 | `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET` | Payments and webhook verification |
 | `EMAIL_USER`, `EMAIL_PASS`, `EMAIL_FROM` | Transactional email |
@@ -132,62 +169,19 @@ Copy the example files and provide values in your local environment. Do not comm
 |---|---|
 | `NEXT_PUBLIC_API_URL` | API base URL, for example `http://localhost:5000/api/v1` |
 
-## Key API Endpoints
+## Key API endpoints
 
-All routes are prefixed with `/api/v1`. Some routes require authentication and/or a matching role permission.
+All routes start with `/api/v1`. Many need authentication and a matching permission.
 
 | Method | Route | Purpose |
 |---|---|---|
-| `POST` | `/auth/register` | Register |
-| `POST` | `/auth/login` | Sign in |
-| `POST` | `/auth/refresh` | Refresh the session |
-| `GET` | `/auth/me` | Get the current user |
-| `GET` | `/hotels` | Browse hotels |
-| `GET` | `/hotels/:hotelId/rooms` | Browse rooms for a hotel |
-| `POST` | `/bookings/initiate` | Start checkout and create a payment order |
-| `GET` | `/bookings/myBookings` | List the current user's bookings |
-| `GET` | `/bookings/confirmation-status/:holdId` | Check checkout confirmation |
-| `GET` | `/users` | List users and roles (admin permission required) |
-| `PATCH` | `/users/:userId/role` | Change a user's role (admin permission required) |
-| `GET` | `/roles` | List roles and available permissions |
-| `PUT` | `/roles/:roleId/permissions` | Update a role's permissions |
-| `POST` | `/search/ai` | Search using a natural-language query |
-
-## Technical Deep Dives
-
-**Booking consistency.** Avoiding double bookings. When a guest starts checkout, the system temporarily holds the room for 10 minutes. When payment is confirmed, it checks availability again before confirming the booking. This helps prevent two guests from booking the same room for overlapping dates at the same time.
-
-**Payment reliability.** Razorpay webhooks are verified with HMAC-SHA256 against the raw request body. A unique database constraint on webhook event IDs prevents duplicate events from being processed twice. Checkout stores its amount with the Razorpay order; the capture webhook verifies that amount and confirms the booking using the saved amount, not the room's current price. Captured payments with a missing checkout record, mismatched amount, or unavailable room are recorded and sent through the refund flow.
-
-**AI search fallback.** Gemini parses queries into filters but does not access the database. A deterministic fallback extracts entities and filters for PostgreSQL full-text search when AI parsing is unavailable.
-
-**Authorization.** Permissions are stored in `Permission` and `RolePermission` tables and enforced by shared middleware. Admins can change role permissions through the dashboard.
-
-**Authentication and rate limiting.** Access tokens are short-lived; refresh tokens are single-use and checked against the database. Redis-backed rate limits are configured by route.
-
-**Images and email.** Images are uploaded to Cloudinary through Multer. Transactional email is sent after database transactions commit.
-
-## Deployment
-
-The application is deployed on an Azure VM using Docker Compose, with PostgreSQL, Redis, and Nginx providing HTTPS access. Visit the [live site](https://stayeasy.duckdns.org).
-
-## Testing
-
-There is no committed automated test suite yet. The currently available repeatable checks are:
-
-```bash
-# Backend TypeScript build
-cd backend
-npm run build
-
-# Frontend lint and type-check
-cd ../frontend
-npm run lint
-npx next typegen
-npx tsc --noEmit
-```
-
-## Roadmap
-
-- [ ] Add an automated test suite and CI/CD pipeline
-- [ ] Move PostgreSQL to a managed service
+| `POST` | `/auth/register`, `/auth/login`, `/auth/refresh` | Account and session |
+| `GET` | `/auth/me` | Current user |
+| `GET` | `/hotels`, `/hotels/:hotelId/rooms` | Browse hotels and rooms |
+| `POST` | `/search/ai` | Natural-language search |
+| `POST` | `/bookings/initiate` | Start checkout, hold the room, create a payment order |
+| `GET` | `/bookings/confirmation-status/:holdId` | Poll checkout result |
+| `GET` | `/bookings/myBookings` | Current user's bookings |
+| `PATCH` | `/bookings/:bookingId/cancel` | Cancel and refund |
+| `POST` | `/payments/webhook` | Razorpay webhook (signature verified) |
+| `GET` / `PATCH` / `PUT` | `/users`, `/users/:userId/role`, `/roles/:roleId/permissions` | Admin: users, roles, permissions |
