@@ -26,6 +26,7 @@ model User {
   booking Booking[]
   review Review[]
   refreshTokens RefreshToken[]
+  passwordResetTokens PasswordResetToken[]
   firstName String
   lastName String
   createdAt DateTime @default(now())
@@ -37,6 +38,18 @@ model RefreshToken {
   userId    String
   user      User     @relation(fields: [userId], references: [id])
   expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+}
+
+model PasswordResetToken {
+  id        String   @id @default(cuid())
+  tokenHash String   @unique
+  userId    String
+  user      User     @relation(fields: [userId], references: [id])
+  expiresAt DateTime
+  usedAt    DateTime?
   createdAt DateTime @default(now())
 
   @@index([userId])

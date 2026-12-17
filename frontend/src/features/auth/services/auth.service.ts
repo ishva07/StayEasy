@@ -19,4 +19,14 @@ register: async (data: { firstName: string; lastName: string; email: string; pas
     const res = await api.post("/auth/register", data);
     return res.data.data;
   },
+
+  forgotPasswordApi: async (email: string) => {
+    const response = await api.post("/auth/forgot-password", { email });
+    return response.data;
+  },
+
+  resetPasswordApi: async (data: { token: string; newPassword: string }) => {
+    const response = await api.post("/auth/reset-password", data);
+    return response.data;
+  },
 };

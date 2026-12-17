@@ -15,6 +15,17 @@ export const refreshLimiter = createRedisRateLimiter({
   message: "Too many refresh attempts, please try again later.",
 });
 
+export const forgotPasswordLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 5,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message: "Too many requests, please try again later.",
+  },
+});
+
 export const writeLimiter = createRedisRateLimiter({
   keyPrefix: "write",
   windowSeconds: 15 * 60,
