@@ -1,21 +1,32 @@
 import prisma from "../../config/db";
 import ApiError from "../../utils/ApiError";
-import { deleteCloudinaryImages } from "../../utils/cloudinaryImages";
+import {
+  cleanupUploadedCloudinaryImages,
+  deleteCloudinaryImages,
+} from "../../utils/cloudinaryImages";
 
 export const createPropertyTypeService = async (name: string, image: string | undefined) => {
   const trimmedName = name?.trim();
-  if (!trimmedName) throw new ApiError(400, "Property type name is required.");
+  if (!trimmedName) {
+    await cleanupUploadedCloudinaryImages([image]);
+    throw new ApiError(400, "Property type name is required.");
+  }
   if (!image) throw new ApiError(400, "Property type image is required.");
 
-  const propertyTypeExists = await prisma.propertyType.findFirst({ where: { name: trimmedName } });
-  if (propertyTypeExists) throw new ApiError(409, "Property type already exists with same name");
+  try {
+    const propertyTypeExists = await prisma.propertyType.findFirst({ where: { name: trimmedName } });
+    if (propertyTypeExists) throw new ApiError(409, "Property type already exists with same name");
 
-  return prisma.propertyType.create({
-    data: {
-      name: trimmedName,
-      image,
-    },
-  });
+    return await prisma.propertyType.create({
+      data: {
+        name: trimmedName,
+        image,
+      },
+    });
+  } catch (error) {
+    await cleanupUploadedCloudinaryImages([image]);
+    throw error;
+  }
 };
 
 export const editPropertyTypeService = async (
@@ -23,27 +34,44 @@ export const editPropertyTypeService = async (
   name?: string,
   image?: string,
 ) => {
-  const existingPropertyType = await prisma.propertyType.findUnique({ where: { id: propertyTypeId } });
-  if (!existingPropertyType) throw new ApiError(404, "No property type exists with this id");
-
-  const nextName = name?.trim() ?? existingPropertyType.name;
-  if (!nextName) throw new ApiError(400, "Property type name is required.");
-
-  if (nextName !== existingPropertyType.name) {
-    const propertyTypeExists = await prisma.propertyType.findFirst({ where: { name: nextName } });
-    if (propertyTypeExists) throw new ApiError(409, "Property type already exists with same name");
+  let existingPropertyType;
+  try {
+    existingPropertyType = await prisma.propertyType.findUnique({ where: { id: propertyTypeId } });
+  } catch (error) {
+    await cleanupUploadedCloudinaryImages([image]);
+    throw error;
+  }
+  if (!existingPropertyType) {
+    await cleanupUploadedCloudinaryImages([image]);
+    throw new ApiError(404, "No property type exists with this id");
   }
 
-  const nextImage = image ?? existingPropertyType.image;
+  const newImage =
+    image && image !== existingPropertyType.image ? [image] : [];
 
-  const updatedPropertyType = await prisma.propertyType.update({
-    where: { id: propertyTypeId },
-    data: {
-      name: nextName,
-      image: nextImage,
-    },
-  });
-  if (image && image !== existingPropertyType.image) {
+  let updatedPropertyType;
+  try {
+    const nextName = name?.trim() ?? existingPropertyType.name;
+    if (!nextName) throw new ApiError(400, "Property type name is required.");
+
+    if (nextName !== existingPropertyType.name) {
+      const propertyTypeExists = await prisma.propertyType.findFirst({ where: { name: nextName } });
+      if (propertyTypeExists) throw new ApiError(409, "Property type already exists with same name");
+    }
+
+    const nextImage = image ?? existingPropertyType.image;
+    updatedPropertyType = await prisma.propertyType.update({
+      where: { id: propertyTypeId },
+      data: {
+        name: nextName,
+        image: nextImage,
+      },
+    });
+  } catch (error) {
+    await cleanupUploadedCloudinaryImages(newImage);
+    throw error;
+  }
+  if (newImage.length) {
     await deleteCloudinaryImages([existingPropertyType.image]);
   }
   return updatedPropertyType;

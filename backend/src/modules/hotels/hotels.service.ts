@@ -1,52 +1,88 @@
 import prisma from "../../config/db";
 import ApiError from "../../utils/ApiError";
-import { deleteCloudinaryImages } from "../../utils/cloudinaryImages";
+import {
+  cleanupUploadedCloudinaryImages,
+  deleteCloudinaryImages,
+} from "../../utils/cloudinaryImages";
 import { CreateHotelInterface, UpdateHotelInterface } from "./hotels.types";
 
 export const createHotelsService = async (data: CreateHotelInterface) => {
   const { amenitiesIds, imageGallery, ...hotelData } = data;
+  const uploadedImages = [hotelData.heroImage, ...(imageGallery ?? [])];
 
-  const hotelExist = await prisma.hotel.findFirst({ where: { name: hotelData.name } });
-  if (hotelExist) throw new ApiError(409, "already hotel exist with same name.");
+  try {
+    const hotelExist = await prisma.hotel.findFirst({ where: { name: hotelData.name } });
+    if (hotelExist) throw new ApiError(409, "already hotel exist with same name.");
 
-  const newHotel = await prisma.$transaction(async (tx) => {
-    const hotel = await tx.hotel.create({ data: hotelData });
+    return await prisma.$transaction(async (tx) => {
+      const hotel = await tx.hotel.create({ data: hotelData });
 
-    if (amenitiesIds?.length) {
-      await tx.hotelAmenities.createMany({
-        data: amenitiesIds.map((amenity: string) => ({
-          hotelId: hotel.id,
-          amenitiesId: amenity,
-        })),
-      });
-    }
+      if (amenitiesIds?.length) {
+        await tx.hotelAmenities.createMany({
+          data: amenitiesIds.map((amenity: string) => ({
+            hotelId: hotel.id,
+            amenitiesId: amenity,
+          })),
+        });
+      }
 
-    if (imageGallery?.length) {
-      await tx.hotelImages.createMany({
-        data: imageGallery.map((url: string) => ({
-          url,
-          hotelId: hotel.id,
-        })),
-      });
-    }
-    return hotel;
-  });
-
-  return newHotel;
+      if (imageGallery?.length) {
+        await tx.hotelImages.createMany({
+          data: imageGallery.map((url: string) => ({
+            url,
+            hotelId: hotel.id,
+          })),
+        });
+      }
+      return hotel;
+    });
+  } catch (error) {
+    await cleanupUploadedCloudinaryImages(uploadedImages);
+    throw error;
+  }
 };
 
 export const editHotelsService = async (id: string, data: UpdateHotelInterface) => {
-  const hotel = await prisma.hotel.findUnique({ where: { id } });
-
-  if (!hotel) throw new ApiError(404, "No hotel available on given id");
-
-  if (data.name) {
-    const hotelExist = await prisma.hotel.findFirst({ where: { name: data.name, NOT: { id } } });
-    if (hotelExist) throw new ApiError(409, "Hotel name already exist on given id .. try different name");
+  let hotel;
+  try {
+    hotel = await prisma.hotel.findUnique({ where: { id } });
+  } catch (error) {
+    await cleanupUploadedCloudinaryImages([data.heroImage]);
+    throw error;
   }
 
-  const updatedHotel = await prisma.hotel.update({ where: { id }, data });
-  if (data.heroImage && data.heroImage !== hotel.heroImage) {
+  if (!hotel) {
+    await cleanupUploadedCloudinaryImages([data.heroImage]);
+    throw new ApiError(404, "No hotel available on given id");
+  }
+
+  const newHeroImage =
+    data.heroImage && data.heroImage !== hotel.heroImage ? [data.heroImage] : [];
+
+  if (data.name) {
+    let hotelExist;
+    try {
+      hotelExist = await prisma.hotel.findFirst({
+        where: { name: data.name, NOT: { id } },
+      });
+    } catch (error) {
+      await cleanupUploadedCloudinaryImages(newHeroImage);
+      throw error;
+    }
+    if (hotelExist) {
+      await cleanupUploadedCloudinaryImages(newHeroImage);
+      throw new ApiError(409, "Hotel name already exist on given id .. try different name");
+    }
+  }
+
+  let updatedHotel;
+  try {
+    updatedHotel = await prisma.hotel.update({ where: { id }, data });
+  } catch (error) {
+    await cleanupUploadedCloudinaryImages(newHeroImage);
+    throw error;
+  }
+  if (newHeroImage.length) {
     await deleteCloudinaryImages([hotel.heroImage]);
   }
   return updatedHotel;

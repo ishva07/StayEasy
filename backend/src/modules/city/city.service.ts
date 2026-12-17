@@ -1,13 +1,20 @@
 import prisma from "../../config/db";
 import ApiError from "../../utils/ApiError";
-import { deleteCloudinaryImages } from "../../utils/cloudinaryImages";
+import {
+  cleanupUploadedCloudinaryImages,
+  deleteCloudinaryImages,
+} from "../../utils/cloudinaryImages";
 
 export const createCityService = async (name: string,cityImage:string |undefined) => {
-  const cityExist = await prisma.city.findFirst({ where: {name}  });
-  if (cityExist) throw new ApiError(409, "City already exist with same name");
+  try {
+    const cityExist = await prisma.city.findFirst({ where: {name}  });
+    if (cityExist) throw new ApiError(409, "City already exist with same name");
 
-  const newCity = await prisma.city.create({ data:{name,images:cityImage} });
-  return newCity;
+    return await prisma.city.create({ data:{name,images:cityImage} });
+  } catch (error) {
+    await cleanupUploadedCloudinaryImages([cityImage]);
+    throw error;
+  }
 };
 
 export const editCityService = async (
@@ -15,20 +22,37 @@ export const editCityService = async (
   name:string,
   cityImage:string | undefined
 ) => {
-  const city = await prisma.city.findFirst({ where: { id: cityId } });
-  if (!city) throw new ApiError(404, "no city exist with this id");
+  let city;
+  try {
+    city = await prisma.city.findFirst({ where: { id: cityId } });
+  } catch (error) {
+    await cleanupUploadedCloudinaryImages([cityImage]);
+    throw error;
+  }
+  if (!city) {
+    await cleanupUploadedCloudinaryImages([cityImage]);
+    throw new ApiError(404, "no city exist with this id");
+  }
 
   if (city.name === name && cityId != city.id)
     throw new ApiError(409, "City already exist with same name");
 
-  const editedCity = await prisma.city.update({
-    where: { id: cityId },
-    data:{
-        name,
-        images:cityImage
-    }
-  });
-  if (cityImage && cityImage !== city.images) {
+  const newCityImage =
+    cityImage && cityImage !== city.images ? [cityImage] : [];
+  let editedCity;
+  try {
+    editedCity = await prisma.city.update({
+      where: { id: cityId },
+      data:{
+          name,
+          images:cityImage
+      }
+    });
+  } catch (error) {
+    await cleanupUploadedCloudinaryImages(newCityImage);
+    throw error;
+  }
+  if (newCityImage.length) {
     await deleteCloudinaryImages([city.images]);
   }
   return editedCity;

@@ -1,6 +1,9 @@
 import prisma from "../../config/db"
 import ApiError from "../../utils/ApiError";
-import { deleteCloudinaryImages } from "../../utils/cloudinaryImages";
+import {
+    cleanupUploadedCloudinaryImages,
+    deleteCloudinaryImages,
+} from "../../utils/cloudinaryImages";
 
 export const getHotelImageGalleryService = async(hotelId:string) => {
     const hotelExist = await prisma.hotel.findUnique({where:{id:hotelId}});
@@ -13,25 +16,44 @@ export const getHotelImageGalleryService = async(hotelId:string) => {
 }
 
 export const updateHotelImageService = async(hotelId:string, urls:string[]) =>{
-     const hotelExist = await prisma.hotel.findUnique({where:{id:hotelId}});
+    let hotelExist;
+    try {
+        hotelExist = await prisma.hotel.findUnique({where:{id:hotelId}});
+    } catch (error) {
+        await cleanupUploadedCloudinaryImages(urls);
+        throw error;
+    }
 
-    if(!hotelExist)
+    if(!hotelExist) {
+        await cleanupUploadedCloudinaryImages(urls);
         throw new ApiError(404,"Hotel Does not found..");
+    }
 
-    const previousImages = await prisma.hotelImages.findMany({
-        where:{hotelId},
-        select:{url:true},
-    });
+    let previousImages;
+    try {
+        previousImages = await prisma.hotelImages.findMany({
+            where:{hotelId},
+            select:{url:true},
+        });
+    } catch (error) {
+        await cleanupUploadedCloudinaryImages(urls);
+        throw error;
+    }
 
-    await prisma.$transaction([
-        prisma.hotelImages.deleteMany({where:{hotelId}}),
-        prisma.hotelImages.createMany({
-            data:urls.map((url)=>({
-                hotelId,
-                url
-            }))
-        })
-    ]);
+    try {
+        await prisma.$transaction([
+            prisma.hotelImages.deleteMany({where:{hotelId}}),
+            prisma.hotelImages.createMany({
+                data:urls.map((url)=>({
+                    hotelId,
+                    url
+                }))
+            })
+        ]);
+    } catch (error) {
+        await cleanupUploadedCloudinaryImages(urls);
+        throw error;
+    }
 
     await deleteCloudinaryImages(
         previousImages

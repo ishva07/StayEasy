@@ -1,5 +1,18 @@
+import { Request } from "express";
 import cloudinary from "../config/cloudinary";
 import ApiError from "./ApiError";
+
+export function getUploadedCloudinaryImageUrls(req: Request): string[] {
+  const files: Express.Multer.File[] = req.file ? [req.file] : [];
+
+  if (Array.isArray(req.files)) {
+    files.push(...req.files);
+  } else if (req.files) {
+    files.push(...Object.values(req.files).flat());
+  }
+
+  return files.map((file) => file.path).filter(Boolean);
+}
 
 function getCloudinaryPublicId(imageUrl: string): string | undefined {
   let parsedUrl: URL;
@@ -58,5 +71,18 @@ export async function deleteCloudinaryImages(imageUrls: Array<string | null | un
   if (failures.length) {
     console.error("Cloudinary image cleanup failed:", failures);
     throw new ApiError(502, "Database changes succeeded, but Cloudinary image cleanup failed.");
+  }
+}
+
+export async function cleanupUploadedCloudinaryImages(
+  imageUrls: Array<string | null | undefined>,
+): Promise<void> {
+  try {
+    await deleteCloudinaryImages(imageUrls);
+  } catch (error) {
+    console.error(
+      "Failed to clean up newly uploaded Cloudinary images after an unsuccessful request:",
+      error,
+    );
   }
 }

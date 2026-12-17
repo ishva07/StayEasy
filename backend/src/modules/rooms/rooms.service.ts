@@ -1,6 +1,9 @@
 import prisma from "../../config/db";
 import ApiError from "../../utils/ApiError";
-import { deleteCloudinaryImages } from "../../utils/cloudinaryImages";
+import {
+  cleanupUploadedCloudinaryImages,
+  deleteCloudinaryImages,
+} from "../../utils/cloudinaryImages";
 import { CreateRoomInterface, UpdateRoomInterface } from "./rooms.types";
 
 export const createRoomService = async ({
@@ -10,19 +13,23 @@ export const createRoomService = async ({
   roomImage,
   hotelId,
 }: CreateRoomInterface) => {
-  const hotelExit = await prisma.hotel.findUnique({ where: { id: hotelId } });
-  if (!hotelExit)
-    throw new ApiError(404, "No Hotel Exist.. provide valid hotel id.");
+  try {
+    const hotelExit = await prisma.hotel.findUnique({ where: { id: hotelId } });
+    if (!hotelExit)
+      throw new ApiError(404, "No Hotel Exist.. provide valid hotel id.");
 
-  const roomName = await prisma.room.findFirst({
-    where: { name: name, hotelId },
-  });
-  if (roomName) throw new ApiError(409, "Room Already Exist");
+    const roomName = await prisma.room.findFirst({
+      where: { name: name, hotelId },
+    });
+    if (roomName) throw new ApiError(409, "Room Already Exist");
 
-  const newRoom = await prisma.room.create({
-    data: { name, capacity, price, roomImage, hotelId },
-  });
-  return newRoom;
+    return await prisma.room.create({
+      data: { name, capacity, price, roomImage, hotelId },
+    });
+  } catch (error) {
+    await cleanupUploadedCloudinaryImages([roomImage]);
+    throw error;
+  }
 };
 
 export const editRoomService = async (
@@ -30,22 +37,42 @@ export const editRoomService = async (
   roomId: string,
   data: UpdateRoomInterface,
 ) => {
-  const hotelExit = await prisma.hotel.findUnique({ where: { id: hotelId } });
-  if (!hotelExit)
-    throw new ApiError(404, "No Hotel Exist.. provide valid hotel id.");
+  let roomExist;
+  try {
+    const hotelExit = await prisma.hotel.findUnique({ where: { id: hotelId } });
+    if (!hotelExit)
+      throw new ApiError(404, "No Hotel Exist.. provide valid hotel id.");
 
-  const roomExist = await prisma.room.findUnique({ where: { id: roomId } });
-  if (!roomExist) throw new ApiError(404, "No Room Available on this id");
+    roomExist = await prisma.room.findUnique({ where: { id: roomId } });
+    if (!roomExist) throw new ApiError(404, "No Room Available on this id");
 
-  if (data.name) {
-    const roomNameExist = await prisma.room.findFirst({
-      where: { hotelId, NOT: { id: roomId }, name: data.name },
-    });
-    if (roomNameExist) throw new ApiError(409, "Room Already Exist");
+    if (data.name) {
+      const roomNameExist = await prisma.room.findFirst({
+        where: { hotelId, NOT: { id: roomId }, name: data.name },
+      });
+      if (roomNameExist) throw new ApiError(409, "Room Already Exist");
+    }
+  } catch (error) {
+    const newRoomImage =
+      data.roomImage && data.roomImage !== roomExist?.roomImage
+        ? [data.roomImage]
+        : [];
+    await cleanupUploadedCloudinaryImages(newRoomImage);
+    throw error;
   }
 
-  const updatedRoom = await prisma.room.update({ where: { id: roomId }, data });
-  if (data.roomImage && data.roomImage !== roomExist.roomImage) {
+  const newRoomImage =
+    data.roomImage && data.roomImage !== roomExist.roomImage
+      ? [data.roomImage]
+      : [];
+  let updatedRoom;
+  try {
+    updatedRoom = await prisma.room.update({ where: { id: roomId }, data });
+  } catch (error) {
+    await cleanupUploadedCloudinaryImages(newRoomImage);
+    throw error;
+  }
+  if (newRoomImage.length) {
     await deleteCloudinaryImages([roomExist.roomImage]);
   }
   return updatedRoom;

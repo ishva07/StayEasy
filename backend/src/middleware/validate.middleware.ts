@@ -1,5 +1,9 @@
 import { NextFunction, Request, Response } from "express"
 import { ZodSchema } from "zod"
+import {
+  cleanupUploadedCloudinaryImages,
+  getUploadedCloudinaryImageUrls,
+} from "../utils/cloudinaryImages";
 
 const validate = (schema:ZodSchema) => async(req:Request,res:Response,next:NextFunction) =>{
     try {
@@ -13,6 +17,7 @@ const validate = (schema:ZodSchema) => async(req:Request,res:Response,next:NextF
        
        next()
     } catch (error) {
+        await cleanupUploadedCloudinaryImages(getUploadedCloudinaryImageUrls(req));
         next(error)
     }
 }
